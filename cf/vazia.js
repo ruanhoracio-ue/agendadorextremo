@@ -1,10 +1,10 @@
-// Fonte de dados para quando ainda não há chave do Zernio: mesma interface de
+// Fonte de dados para quando ainda não há nenhum cliente: mesma interface de
 // cf/fonte.js, com tudo vazio. Serve para as telas abrirem e poderem ser
 // vistas antes da chave. Nada é inventado; o que grava ou publica é recusado.
 function semChave() {
-  const e = new Error('Falta cadastrar a chave da API do Zernio em Configurações.')
+  const e = new Error('Falta cadastrar um cliente, com a chave do Zernio, em Configurações.')
   e.status = 409
-  e.code = 'sem_chave'
+  e.code = 'sem_cliente'
   return e
 }
 

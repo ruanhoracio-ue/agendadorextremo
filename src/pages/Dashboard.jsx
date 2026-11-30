@@ -228,8 +228,9 @@ export default function Dashboard() {
       {/* POR REDE + SEGUIDORES */}
       <div className="grid gap-4 xl:grid-cols-2">
         {/* Tabelas em meia largura: respiro lateral menor e largura mínima, para
-            as colunas não encolherem até cortar os cabeçalhos. */}
-        <Card className="p-0! [&_table]:min-w-[32rem] [&_td]:px-3 [&_th]:px-3">
+            as colunas não encolherem até cortar os cabeçalhos. O min-w-0 deixa o
+            cartão encolher na grade; em tela estreita a tabela rola por dentro. */}
+        <Card className="min-w-0 p-0! [&_table]:min-w-[32rem] [&_td]:px-3 [&_th]:px-3">
           <div className="px-6 pt-6"><Titulo>Desempenho por rede</Titulo></div>
           <Table
             className="mt-2"
@@ -247,7 +248,7 @@ export default function Dashboard() {
           />
         </Card>
 
-        <Card className="p-0! [&_table]:min-w-[26rem] [&_td]:px-3 [&_th]:px-3">
+        <Card className="min-w-0 p-0! [&_table]:min-w-[26rem] [&_td]:px-3 [&_th]:px-3">
           <div className="px-6 pt-6"><Titulo>Seguidores por conta</Titulo></div>
           {seguidores.erro ? <div className="p-6"><Faixa tom="erro">{seguidores.erro.message}</Faixa></div> : (
             <Table

@@ -15,7 +15,7 @@ export class ErroZernio extends Error {
 // Mensagens em português para os erros que a pessoa consegue resolver sozinha.
 function mensagemAmigavel(status, corpo) {
   const original = corpo?.error || corpo?.message || ''
-  if (status === 401) return 'O Zernio recusou a chave da API. Confira a chave em Configurações.'
+  if (status === 401) return 'O Zernio recusou a chave deste cliente. Confira a chave em Configurações.'
   if (status === 402) return original || 'O Zernio pediu um meio de pagamento ou um plano com esse recurso.'
   if (status === 429) return 'Muitas chamadas ao Zernio em pouco tempo. Espere um minuto e tente de novo.'
   if (status >= 500) return 'O Zernio está fora do ar ou demorou para responder. Tente de novo em instantes.'

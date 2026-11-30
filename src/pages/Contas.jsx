@@ -85,7 +85,7 @@ export default function Contas() {
 
   const trocarPerfil = async (perfilId) => {
     try {
-      await api.salvarConfig({ perfilId: perfilId || null })
+      await api.atualizarCliente(estado.clienteAtivo, { perfilId: perfilId || null })
       await recarregarEstado()
       recarregarContas({ silencioso: true })
     } catch (falha) {
@@ -152,13 +152,13 @@ export default function Contas() {
     <div className="flex flex-col gap-8">
       <div className="flex flex-wrap items-center gap-3">
         <div className="w-64">
-          <Select aria-label="Perfil do Zernio" value={estado.perfilId || ''} disabled={!estado.podeSalvar || perfis.carregando} onChange={(e) => trocarPerfil(e.target.value)}>
-            <option value="">Todos os perfis</option>
+          <Select aria-label="Perfil do Zernio" value={estado.perfilId || ''} disabled={!estado.podeSalvar || !estado.clienteAtivo || perfis.carregando} onChange={(e) => trocarPerfil(e.target.value)}>
+            <option value="">Todos os perfis deste cliente</option>
             {(perfis.dados?.perfis || []).map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
           </Select>
         </div>
         <p className="text-body-sm text-mute">
-          As 2 primeiras contas são gratuitas no Zernio; da 3ª à 10ª, US$ 6 por mês cada.
+          Cada conta do Zernio tem 2 conexões grátis; da 3ª à 10ª, US$ 6 por mês cada.
         </p>
       </div>
 

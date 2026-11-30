@@ -3,7 +3,7 @@ import { SquaresFour, CalendarDots, ChartLine, ChatsCircle, Plugs, Gear, SignOut
 import { Container, Breadcrumbs, Logo, SidebarNav, ThemeToggle, Button } from './components/ui'
 import { Toasts, Faixa, Carregando } from './components/app/Avisos'
 import { Contexto } from './lib/contexto'
-import { api } from './lib/api'
+import { api, clienteEscolhido, escolherCliente } from './lib/api'
 import { publica } from './lib/redes'
 import { useDados } from './lib/useDados'
 import Login from './pages/Login'
@@ -11,6 +11,7 @@ import Dashboard from './pages/Dashboard'
 import Calendario from './pages/Calendario'
 import Inbox from './pages/Inbox'
 import { Sino } from './components/app/Sino'
+import { SeletorDeCliente } from './components/app/SeletorDeCliente'
 import Metricas from './pages/Metricas'
 import Contas from './pages/Contas'
 import Configuracoes from './pages/Configuracoes'
@@ -57,6 +58,13 @@ function usePagina() {
 export default function App() {
   const estado = useDados(() => api.estado(), [])
 
+  // O servidor diz qual cliente valeu (o escolhido, ou o primeiro quando o
+  // escolhido não existe mais): o navegador passa a guardar esse.
+  const clienteAtivo = estado.dados?.clienteAtivo
+  useEffect(() => {
+    if (estado.dados?.clientes && clienteAtivo !== clienteEscolhido()) escolherCliente(clienteAtivo)
+  }, [estado.dados, clienteAtivo])
+
   // Sessão que expira no meio do uso volta para o login.
   useEffect(() => {
     const semLogin = () => estado.recarregar()
@@ -85,7 +93,9 @@ export default function App() {
   } else if (estado.dados.acesso === 'sem-login') {
     tela = <Login aoEntrar={() => estado.recarregar()} />
   } else {
-    tela = <Shell estado={estado.dados} recarregarEstado={() => estado.recarregar({ silencioso: true })} />
+    // A chave muda com o cliente: trocar de cliente remonta o app inteiro, e
+    // toda tela busca de novo os dados do cliente novo.
+    tela = <Shell key={clienteAtivo || 'sem-cliente'} estado={estado.dados} recarregarEstado={() => estado.recarregar({ silencioso: true })} />
   }
 
   return (
@@ -123,14 +133,19 @@ function Shell({ estado, recarregarEstado }) {
   const [acoes, setAcoes] = useState(null)
   // Pedido de uma tela para outra: "abra este post no calendário".
   const [postPedido, setPostPedido] = useState(null)
-  const temChave = estado.chave.configurada
+  const temCliente = Boolean(estado.clienteAtivo)
 
   // Contas conectadas: usadas pelo formulário de post, pelas métricas e pela
   // tela de contas, então ficam aqui em cima e não em cada tela.
-  const contas = useDados(() => api.contas(), [temChave])
+  const contas = useDados(() => api.contas(), [])
   // Avisos (posts que falharam, contas que caíram): lidos uma vez aqui e
   // usados pelo sino do topo e pelo dashboard.
-  const avisos = useDados(() => api.avisos(), [temChave])
+  const avisos = useDados(() => api.avisos(), [])
+
+  const trocarCliente = (id) => {
+    escolherCliente(id)
+    recarregarEstado()
+  }
 
   const contexto = useMemo(() => ({
     estado,
@@ -184,9 +199,9 @@ function Shell({ estado, recarregarEstado }) {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-16 shrink-0 items-center gap-3 border-b border-hairline bg-surface px-6">
+          <header className="flex h-16 shrink-0 items-center gap-2 border-b border-hairline bg-surface px-4 sm:gap-3 sm:px-6">
             {/* Em tela estreita a barra lateral some; a navegação desce para cá. */}
-            <nav className="flex items-center gap-1 lg:hidden" aria-label="Navegação">
+            <nav className="flex items-center gap-0.5 sm:gap-1 lg:hidden" aria-label="Navegação">
               {grupos.flatMap(g => g.items).map(({ key, icon: Icone, label }) => (
                 <button
                   key={key}
@@ -196,14 +211,15 @@ function Shell({ estado, recarregarEstado }) {
                   aria-label={label}
                   aria-current={pagina === key ? 'page' : undefined}
                   className={pagina === key
-                    ? 'flex h-9 w-9 items-center justify-center rounded-md bg-emerald/10 text-emerald-deep'
-                    : 'flex h-9 w-9 items-center justify-center rounded-md text-body transition-colors hover:bg-elevated hover:text-ink'}
+                    ? 'flex h-9 w-8 items-center justify-center rounded-md bg-emerald/10 text-emerald-deep sm:w-9'
+                    : 'flex h-9 w-8 items-center justify-center rounded-md text-body transition-colors hover:bg-elevated hover:text-ink sm:w-9'}
                 >
                   <Icone size={18} weight={pagina === key ? 'fill' : 'regular'} />
                 </button>
               ))}
             </nav>
-            <div className="ml-auto flex items-center gap-3">
+            <SeletorDeCliente className="hidden lg:block" estado={estado} aoTrocar={trocarCliente} aoCadastrar={() => ir('configuracoes')} />
+            <div className="ml-auto flex items-center gap-2 sm:gap-3">
               <Sino avisos={avisos} />
               <ThemeToggle className="h-9 w-9" />
             </div>
@@ -211,6 +227,8 @@ function Shell({ estado, recarregarEstado }) {
 
           <main className="flex-1 py-8">
             <Container size="fluid">
+              {/* Em tela estreita o cabeçalho não tem espaço: o seletor desce para cá. */}
+              <SeletorDeCliente className="mb-5 lg:hidden" estado={estado} aoTrocar={trocarCliente} aoCadastrar={() => ir('configuracoes')} />
               <Breadcrumbs items={[
                 { label: 'Agendador', href: '/', onClick: (e) => { e.preventDefault(); ir('dashboard') } },
                 { label: rotulo(pagina) },
@@ -221,16 +239,16 @@ function Shell({ estado, recarregarEstado }) {
               </div>
 
               <div className="mt-8">
-                {/* Sem a chave as telas abrem vazias, para dar para conhecer o app
+                {/* Sem cliente as telas abrem vazias, para dar para conhecer o app
                     antes; o aviso diz por que não há dados e onde resolver. */}
-                {!temChave && pagina !== 'configuracoes' && (
+                {!temCliente && pagina !== 'configuracoes' && (
                   <Faixa
                     tom="info"
                     className="mb-6"
-                    titulo="O app ainda não está ligado ao Zernio."
-                    acao={<Button variant="secondary" size="sm" onClick={() => ir('configuracoes')}>Cadastrar a chave</Button>}
+                    titulo="Nenhum cliente cadastrado ainda."
+                    acao={<Button variant="secondary" size="sm" onClick={() => ir('configuracoes')}>Cadastrar cliente</Button>}
                   >
-                    As telas estão vazias porque falta a chave da API. Dá para navegar por tudo; agendar, conectar contas e ver números só funciona depois de cadastrar a chave.
+                    Cada cliente tem a sua conta do Zernio. As telas estão vazias porque nenhum foi cadastrado; dá para navegar por tudo, mas agendar, conectar contas e ver números só funciona depois.
                   </Faixa>
                 )}
                 <Pagina key={pagina} />

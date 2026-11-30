@@ -35,8 +35,18 @@ A interface usa o design system da Conversão Extrema
   mensagens, anúncios, sites e blogs, dados), um cartão por conexão. O login
   acontece na tela oficial de cada serviço e volta para cá. O catálogo fica em
   `src/lib/redes.js` e as rotas do Zernio em `cf/conexoes.js`.
-- **Configurações**: chave da API do Zernio, ligação com o content-hub e fuso
-  horário.
+- **Configurações**: clientes (cada um com a sua conta e a sua chave do
+  Zernio, e o seu fuso horário) e a ligação com o content-hub.
+
+## Clientes
+
+Cada cliente é uma conta do Zernio, com a sua chave de API. O seletor no topo
+escolhe de qual cliente o app mostra os dados; a escolha fica no navegador
+(duas pessoas podem estar em clientes diferentes) e vai em todo pedido no
+cabeçalho `X-Cliente`. Sem cabeçalho, ou com um cliente que não existe mais,
+vale o primeiro da lista. Os clientes ficam no KV (`config.clientes`); a
+chave única de antes vira o cliente "Principal" sozinha, e o secret
+`ZERNIO_API_KEY`, se existir, aparece como um cliente fixo.
 - **Avisos** (sino no topo): posts que falharam nos últimos 30 dias e contas
   que a rede derrubou. Com a aba aberta, também vira notificação do navegador.
 
@@ -64,7 +74,7 @@ servido pelo Vite via `dev/apiLocal.js`). Variáveis em `.dev.vars`:
 
 | Variável | Para quê |
 | :--- | :--- |
-| `ZERNIO_API_KEY` | Chave do Zernio. Opcional: também dá para colar em Configurações. |
+| `ZERNIO_API_KEY` | Chave do Zernio de um cliente fixo. Opcional: os clientes também são cadastrados em Configurações. |
 | `APP_PASSWORD` | Senha de acesso. Sem ela o app só abre no `localhost`. |
 | `CONTENT_HUB_KEY` | Chave de integração do content-hub. Opcional: também dá para colar em Configurações. |
 | `CONTENT_HUB_URL` | Endereço do content-hub, se não for o de produção. |

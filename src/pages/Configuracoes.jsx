@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { Plus } from '@phosphor-icons/react'
 import { Badge, Button, Card, Field, Heading, Input, Select, Text } from '../components/ui'
-import { Confirmar } from '../components/app/Modal'
+import { Modal, Confirmar } from '../components/app/Modal'
 import { Faixa, avisar } from '../components/app/Avisos'
 import { api } from '../lib/api'
 import { useApp } from '../lib/contexto'
@@ -15,15 +16,18 @@ const FUSOS = [
   ['America/New_York', 'Nova York'],
 ]
 
-export default function Configuracoes() {
-  const { estado, recarregarEstado, recarregarContas } = useApp()
-  const { chave, podeSalvar } = estado
+const nomeDoFuso = (fuso) => FUSOS.find(([v]) => v === fuso)?.[1].split(' (')[0] || fuso
+const VAZIO = { nome: '', apiKey: '', fuso: 'America/Sao_Paulo' }
 
-  const [novaChave, setNovaChave] = useState('')
-  const [trocando, setTrocando] = useState(!chave.configurada)
+export default function Configuracoes() {
+  const { estado, recarregarEstado } = useApp()
+  const { podeSalvar } = estado
+  const clientes = estado.clientes || []
+
+  const [editando, setEditando] = useState(null) // null = fechado; { id?, nome, apiKey, fuso, origem? }
   const [salvando, setSalvando] = useState(false)
-  const [erroChave, setErroChave] = useState(null)
-  const [removendo, setRemovendo] = useState(false)
+  const [erroCliente, setErroCliente] = useState(null)
+  const [removendo, setRemovendo] = useState(null)
 
   const hub = estado.hub || {}
   const [chaveHub, setChaveHub] = useState('')
@@ -56,85 +60,84 @@ export default function Configuracoes() {
     }
   }
 
-  const aplicar = async (mudancas, mensagem) => {
-    try {
-      await api.salvarConfig(mudancas)
-      avisar(mensagem)
-      await recarregarEstado()
-      recarregarContas({ silencioso: true })
-      return true
-    } catch (falha) {
-      avisar(falha.message, 'erro')
-      return false
-    }
+  const abrir = (cliente) => {
+    setErroCliente(null)
+    setEditando(cliente ? { id: cliente.id, nome: cliente.nome, apiKey: '', fuso: cliente.fuso, origem: cliente.origem, final: cliente.final } : { ...VAZIO })
   }
 
-  const salvarChave = async (e) => {
+  const salvarCliente = async (e) => {
     e.preventDefault()
     setSalvando(true)
-    setErroChave(null)
+    setErroCliente(null)
     try {
-      await api.salvarConfig({ apiKey: novaChave })
-      avisar('Chave conferida no Zernio e salva.')
-      setNovaChave('')
-      setTrocando(false)
+      if (editando.id) {
+        const mudancas = { nome: editando.nome, fuso: editando.fuso }
+        if (editando.apiKey.trim()) mudancas.apiKey = editando.apiKey
+        await api.atualizarCliente(editando.id, mudancas)
+        avisar(mudancas.apiKey ? 'Cliente atualizado; a chave nova foi conferida no Zernio.' : 'Cliente atualizado.')
+      } else {
+        await api.criarCliente(editando)
+        avisar(`Cliente "${editando.nome.trim()}" cadastrado; a chave foi conferida no Zernio.`)
+      }
+      setEditando(null)
       await recarregarEstado()
     } catch (falha) {
-      setErroChave(falha.message)
+      setErroCliente(falha.message)
     } finally {
       setSalvando(false)
     }
   }
 
-  const removerChave = async () => {
+  const removerCliente = async () => {
     try {
-      await api.removerChave()
-      avisar('Chave removida.')
-      setTrocando(true)
+      await api.removerCliente(removendo.id)
+      avisar(`Cliente "${removendo.nome}" removido.`)
       await recarregarEstado()
     } catch (falha) {
       avisar(falha.message, 'erro')
     } finally {
-      setRemovendo(false)
+      setRemovendo(null)
     }
   }
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
       <Card>
-        <div className="flex flex-wrap items-center gap-3">
-          <Heading level={4} as="h2">Chave da API do Zernio</Heading>
-          {chave.configurada ? <Badge tone="success">Cadastrada</Badge> : <Badge tone="warning">Pendente</Badge>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Heading level={4} as="h2">Clientes</Heading>
+            {clientes.length === 0 ? <Badge tone="warning">Nenhum</Badge> : <Badge tone="neutral">{clientes.length}</Badge>}
+          </div>
+          {podeSalvar && <Button variant="secondary" size="sm" icon={<Plus size={13} weight="bold" />} onClick={() => abrir(null)}>Novo cliente</Button>}
         </div>
         <Text size="sm" tone="mute" className="mt-1">
-          É por ela que o agendador publica e lê as métricas. Gere em zernio.com, no painel, em API Keys. A chave fica guardada no servidor e nunca volta para o navegador.
+          Cada cliente tem a sua conta do Zernio e a sua chave de API, gerada em zernio.com, no painel, em API Keys. O seletor no topo do app escolhe de qual cliente são os dados que aparecem. As chaves ficam guardadas no servidor e nunca voltam para o navegador.
         </Text>
 
-        {chave.origem === 'secret' ? (
-          <Faixa tom="info" className="mt-4">
-            A chave está cadastrada como secret do servidor (ZERNIO_API_KEY), final <strong>{chave.final}</strong>. Para trocar, atualize o secret no Cloudflare.
-          </Faixa>
-        ) : !podeSalvar ? (
+        {!podeSalvar && (
           <Faixa tom="alerta" className="mt-4">
-            Este ambiente não tem onde guardar a chave pela tela. Cadastre o secret ZERNIO_API_KEY no Worker (ou ligue o KV AGENDADOR_KV no wrangler.jsonc).
+            Este ambiente não tem onde guardar clientes pela tela. Ligue o KV AGENDADOR_KV no wrangler.jsonc (ou cadastre um cliente só, pelo secret ZERNIO_API_KEY).
           </Faixa>
-        ) : trocando ? (
-          <form onSubmit={salvarChave} className="mt-4 flex flex-col gap-3">
-            <Field label="Cole a chave">
-              <Input type="password" autoComplete="off" spellCheck={false} required value={novaChave} onChange={(e) => setNovaChave(e.target.value)} placeholder="sk_…" />
-            </Field>
-            {erroChave && <Faixa tom="erro">{erroChave}</Faixa>}
-            <div className="flex gap-2">
-              <Button type="submit" size="field" disabled={salvando || !novaChave.trim()}>{salvando ? 'Conferindo…' : 'Salvar chave'}</Button>
-              {chave.configurada && <Button variant="ghost" size="field" onClick={() => { setTrocando(false); setErroChave(null) }}>Cancelar</Button>}
-            </div>
-          </form>
-        ) : (
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <span className="font-mono text-sm text-ink">••••••••{chave.final}</span>
-            <Button variant="secondary" size="sm" onClick={() => setTrocando(true)}>Trocar</Button>
-            <Button variant="ghost" size="sm" onClick={() => setRemovendo(true)}>Remover</Button>
-          </div>
+        )}
+
+        {clientes.length > 0 && (
+          <ul className="mt-4 flex flex-col divide-y divide-hairline rounded-md border border-hairline">
+            {clientes.map(c => (
+              <li key={c.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2 text-sm font-medium text-ink">
+                    {c.nome}
+                    {c.id === estado.clienteAtivo && <Badge tone="soft">Aberto agora</Badge>}
+                  </span>
+                  <span className="block text-caption text-mute">
+                    Chave ••••{c.final} · {nomeDoFuso(c.fuso)}{c.origem === 'secret' ? ' · chave no secret do servidor' : ''}
+                  </span>
+                </span>
+                {podeSalvar && <Button variant="secondary" size="sm" onClick={() => abrir(c)}>Editar</Button>}
+                {podeSalvar && c.origem !== 'secret' && <Button variant="ghost" size="sm" onClick={() => setRemovendo(c)}>Remover</Button>}
+              </li>
+            ))}
+          </ul>
         )}
       </Card>
 
@@ -169,21 +172,45 @@ export default function Configuracoes() {
         )}
       </Card>
 
-      <Card>
-        <Heading level={4} as="h2">Fuso horário</Heading>
-        <Text size="sm" tone="mute" className="mt-1">
-          O horário que você digita ao agendar e o que aparece no calendário valem neste fuso, não no do computador.
-        </Text>
-        <div className="mt-4 max-w-md">
-          <Select aria-label="Fuso horário" value={estado.fuso} disabled={!podeSalvar} onChange={(e) => aplicar({ fuso: e.target.value }, 'Fuso horário atualizado.')}>
-            {!FUSOS.some(([v]) => v === estado.fuso) && <option value={estado.fuso}>{estado.fuso}</option>}
-            {FUSOS.map(([valor, nome]) => <option key={valor} value={valor}>{nome}</option>)}
-          </Select>
-        </div>
-      </Card>
+      <Modal
+        aberto={editando !== null}
+        aoFechar={() => setEditando(null)}
+        titulo={editando?.id ? 'Editar cliente' : 'Novo cliente'}
+        rodape={
+          <>
+            <Button variant="ghost" size="field" onClick={() => setEditando(null)}>Cancelar</Button>
+            <Button type="submit" form="form-cliente" size="field" disabled={salvando || !editando?.nome.trim() || (!editando?.id && !editando?.apiKey.trim())}>
+              {salvando ? 'Conferindo…' : 'Salvar'}
+            </Button>
+          </>
+        }
+      >
+        {editando && (
+          <form id="form-cliente" onSubmit={salvarCliente} className="flex flex-col gap-4">
+            <Field label="Nome do cliente">
+              <Input autoFocus maxLength={60} required value={editando.nome} onChange={(e) => setEditando({ ...editando, nome: e.target.value })} placeholder="Ex.: Clínica Sorriso" />
+            </Field>
+            {editando.origem === 'secret' ? (
+              <Faixa tom="info">A chave deste cliente (final <strong>{editando.final}</strong>) é o secret ZERNIO_API_KEY do servidor. Para trocar, atualize o secret no Cloudflare.</Faixa>
+            ) : (
+              <Field label={editando.id ? `Nova chave do Zernio (em branco mantém a atual, final ${editando.final})` : 'Chave da API do Zernio'}>
+                <Input type="password" autoComplete="off" spellCheck={false} required={!editando.id} value={editando.apiKey} onChange={(e) => setEditando({ ...editando, apiKey: e.target.value })} placeholder="sk_…" />
+              </Field>
+            )}
+            <Field label="Fuso horário">
+              <Select value={editando.fuso} onChange={(e) => setEditando({ ...editando, fuso: e.target.value })}>
+                {!FUSOS.some(([v]) => v === editando.fuso) && <option value={editando.fuso}>{editando.fuso}</option>}
+                {FUSOS.map(([valor, nome]) => <option key={valor} value={valor}>{nome}</option>)}
+              </Select>
+            </Field>
+            <p className="text-caption text-mute">O horário que se digita ao agendar e o que aparece no calendário valem neste fuso, não no do computador.</p>
+            {erroCliente && <Faixa tom="erro">{erroCliente}</Faixa>}
+          </form>
+        )}
+      </Modal>
 
-      <Confirmar aberto={removendo} aoFechar={() => setRemovendo(false)} aoConfirmar={removerChave} titulo="Remover a chave do Zernio?" acao="Remover">
-        O agendador para de publicar e de mostrar métricas até uma nova chave ser cadastrada. Os posts já agendados continuam no Zernio.
+      <Confirmar aberto={Boolean(removendo)} aoFechar={() => setRemovendo(null)} aoConfirmar={removerCliente} titulo={`Remover o cliente "${removendo?.nome}"?`} acao="Remover">
+        O agendador deixa de mostrar e de publicar para este cliente. Nada é apagado no Zernio: os posts agendados continuam lá e voltam a aparecer se o cliente for cadastrado de novo com a mesma chave.
       </Confirmar>
     </div>
   )

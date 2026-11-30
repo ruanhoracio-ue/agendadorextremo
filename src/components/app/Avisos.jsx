@@ -58,9 +58,11 @@ const tons = {
 export function Faixa({ tom = 'info', titulo, children, acao, className }) {
   const { caixa, icone: Icone } = tons[tom]
   return (
-    <div role={tom === 'erro' ? 'alert' : 'note'} className={cn('flex items-start gap-3 rounded-md px-4 py-3 text-body-sm', caixa, className)}>
+    <div role={tom === 'erro' ? 'alert' : 'note'} className={cn('flex flex-wrap items-start gap-3 rounded-md px-4 py-3 text-body-sm', caixa, className)}>
       <Icone size={18} className="mt-0.5 shrink-0" />
-      <div className="min-w-0 flex-1">
+      {/* Largura mínima no texto: em tela estreita a ação desce para a linha de
+          baixo em vez de espremer o texto numa coluna de duas palavras. */}
+      <div className="min-w-[12rem] flex-1">
         {titulo && <p className="font-semibold">{titulo}</p>}
         {children && <div className={cn(titulo && 'mt-0.5')}>{children}</div>}
       </div>

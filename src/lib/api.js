@@ -1,5 +1,25 @@
-// Cliente da API do próprio app (/api/*). A chave do Zernio fica no servidor;
+// Cliente da API do próprio app (/api/*). As chaves do Zernio ficam no servidor;
 // daqui só saem pedidos para a mesma origem, com o cookie de sessão.
+
+// Cliente escolhido neste navegador. Vai em todo pedido (cabeçalho X-Cliente)
+// e o servidor usa a chave do Zernio desse cliente. Fica no navegador, e não
+// no servidor, para duas pessoas poderem olhar clientes diferentes ao mesmo tempo.
+const CHAVE_CLIENTE = 'agendador:cliente'
+
+export function clienteEscolhido() {
+  try {
+    return localStorage.getItem(CHAVE_CLIENTE)
+  } catch {
+    return null
+  }
+}
+
+export function escolherCliente(id) {
+  try {
+    if (id) localStorage.setItem(CHAVE_CLIENTE, id)
+    else localStorage.removeItem(CHAVE_CLIENTE)
+  } catch { /* sem armazenamento: o servidor usa o primeiro cliente */ }
+}
 
 export class ErroApi extends Error {
   constructor(status, mensagem, code) {
@@ -15,7 +35,11 @@ async function chamar(metodo, caminho, corpo, headers) {
     resposta = await fetch(`/api${caminho}`, {
       method: metodo,
       credentials: 'same-origin',
-      headers: { ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      headers: {
+        ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(clienteEscolhido() ? { 'X-Cliente': clienteEscolhido() } : {}),
+        ...headers,
+      },
       body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
     })
   } catch {
@@ -43,7 +67,9 @@ export const api = {
   sair: () => chamar('POST', '/auth/sair'),
 
   salvarConfig: (mudancas) => chamar('PUT', '/config', mudancas),
-  removerChave: () => chamar('DELETE', '/config/chave'),
+  criarCliente: (cliente) => chamar('POST', '/clientes', cliente),
+  atualizarCliente: (id, mudancas) => chamar('PUT', `/clientes/${encodeURIComponent(id)}`, mudancas),
+  removerCliente: (id) => chamar('DELETE', `/clientes/${encodeURIComponent(id)}`),
   perfis: () => chamar('GET', '/perfis'),
   criarPerfil: (nome) => chamar('POST', '/perfis', { nome }),
 

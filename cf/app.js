@@ -1,8 +1,12 @@
 // API do Agendador Extremo (Hono, roda no Cloudflare Worker e no dev local).
 //
-//   /api/estado          o que a tela precisa para começar (login, chave, fuso)
+//   /api/estado          o que a tela precisa para começar (login, clientes)
 //   /api/auth/*          entrar e sair
-//   /api/config          chave do Zernio, perfil e fuso
+//   /api/clientes        clientes, cada um com a sua conta do Zernio
+//   /api/config          chave do content-hub
+//
+// O cliente de cada pedido vem do cabeçalho X-Cliente (o navegador guarda o
+// escolhido); sem ele, ou com um que não existe mais, vale o primeiro.
 //   /api/contas          contas conectadas, conectar e desconectar
 //   /api/posts           listar, criar, editar, excluir, tentar de novo
 //   /api/midia/presign   endereço para o navegador subir o arquivo direto
@@ -14,7 +18,7 @@
 import { Hono } from 'hono'
 import { ErroZernio, zernio } from './zernio.js'
 import { criarSessao, sessaoValida, senhaConfere, lerCookieSessao, cookieSessao } from './sessao.js'
-import { lerConfig, salvarConfig, chaveZernio, fusoValido, FUSO_PADRAO } from './config.js'
+import { salvarConfig, listarClientes, salvarClientes, ajustarClienteSecret, clientePublico, fusoValido, FUSO_PADRAO, ID_SECRET } from './config.js'
 import { fonteZernio } from './fonte.js'
 import { fonteVazia } from './vazia.js'
 import { hub, chaveDoHub } from './hub.js'
@@ -68,17 +72,26 @@ app.use('*', async (c, next) => {
 
 app.get('/health', (c) => c.json({ status: 'ok' }))
 
+// Cliente do pedido: o do cabeçalho X-Cliente, se existir; senão o primeiro.
+// Devolve null quando não há nenhum cliente cadastrado.
+async function clienteDoPedido(c) {
+  const lista = await listarClientes(c.env)
+  const pedido = c.req.header('x-cliente')
+  return lista.find(cl => cl.id === pedido) || lista[0] || null
+}
+
 app.get('/estado', async (c) => {
   const situacao = await acesso(c)
   if (situacao === 'bloqueado' || situacao === 'sem-login') return c.json({ acesso: situacao })
-  const config = await lerConfig(c.env)
-  const { chave, origem } = await chaveZernio(c.env)
+  const clientes = await listarClientes(c.env)
+  const ativo = clientes.find(cl => cl.id === c.req.header('x-cliente')) || clientes[0] || null
   return c.json({
     acesso: situacao,
-    chave: { configurada: Boolean(chave), origem, final: chave ? chave.slice(-4) : null },
+    clientes: clientes.map(clientePublico),
+    clienteAtivo: ativo?.id || null,
     hub: await estadoDoHub(c.env),
-    fuso: config.fuso || FUSO_PADRAO,
-    perfilId: config.perfilId || null,
+    fuso: ativo?.fuso || FUSO_PADRAO,
+    perfilId: ativo?.perfilId || null,
     podeSalvar: Boolean(c.env.AGENDADOR_KV),
   })
 })
@@ -112,21 +125,85 @@ app.use('*', async (c, next) => {
 
 // ---------- Configuração ----------
 
+// ---------- Clientes ----------
+
+// Testa a chave no Zernio antes de guardar: chave errada não chega a ser salva.
+async function chaveConferida(valor) {
+  const chave = String(valor || '').trim()
+  if (!chave) throw erro(400, 'Cole a chave da API do Zernio.')
+  try {
+    await zernio(chave, '/profiles')
+  } catch (e) {
+    throw erro(400, e.status === 401 ? 'O Zernio recusou essa chave. Confira se copiou inteira.' : e.message, 'chave_invalida')
+  }
+  return chave
+}
+
+function nomeConferido(valor) {
+  const nome = String(valor || '').trim()
+  if (!nome) throw erro(400, 'Dê um nome ao cliente.')
+  if (nome.length > 60) throw erro(400, 'O nome do cliente passa de 60 caracteres.')
+  return nome
+}
+
+function fusoConferido(valor) {
+  if (!fusoValido(valor)) throw erro(400, 'Fuso horário desconhecido.')
+  return valor
+}
+
+app.post('/clientes', async (c) => {
+  const corpo = await c.req.json().catch(() => ({}))
+  const nome = nomeConferido(corpo.nome)
+  const lista = await listarClientes(c.env)
+  if (lista.some(cl => cl.nome.toLowerCase() === nome.toLowerCase())) throw erro(409, 'Já existe um cliente com esse nome.')
+  const novo = {
+    id: crypto.randomUUID().slice(0, 8),
+    nome,
+    apiKey: await chaveConferida(corpo.apiKey),
+    fuso: corpo.fuso ? fusoConferido(corpo.fuso) : FUSO_PADRAO,
+  }
+  await salvarClientes(c.env, [...lista, novo])
+  return c.json({ cliente: clientePublico({ ...novo, origem: 'salva' }) }, 201)
+})
+
+app.put('/clientes/:id', async (c) => {
+  const corpo = await c.req.json().catch(() => ({}))
+  const lista = await listarClientes(c.env)
+  const cliente = lista.find(cl => cl.id === c.req.param('id'))
+  if (!cliente) throw erro(404, 'Cliente não encontrado.')
+
+  const mudancas = {}
+  if (corpo.nome !== undefined) {
+    mudancas.nome = nomeConferido(corpo.nome)
+    if (lista.some(cl => cl.id !== cliente.id && cl.nome.toLowerCase() === mudancas.nome.toLowerCase())) throw erro(409, 'Já existe um cliente com esse nome.')
+  }
+  if (corpo.fuso !== undefined) mudancas.fuso = fusoConferido(corpo.fuso)
+  if (corpo.perfilId !== undefined) mudancas.perfilId = corpo.perfilId ? String(corpo.perfilId) : null
+  if (corpo.apiKey !== undefined) {
+    if (cliente.origem === 'secret') throw erro(400, 'A chave deste cliente é o secret ZERNIO_API_KEY do servidor: troque no Cloudflare.')
+    mudancas.apiKey = await chaveConferida(corpo.apiKey)
+  }
+
+  if (cliente.origem === 'secret') await ajustarClienteSecret(c.env, mudancas)
+  else await salvarClientes(c.env, lista.map(cl => (cl.id === cliente.id ? { ...cl, ...mudancas } : cl)))
+  return c.json({ ok: true })
+})
+
+app.delete('/clientes/:id', async (c) => {
+  const id = c.req.param('id')
+  if (id === ID_SECRET) throw erro(400, 'Este cliente vem do secret ZERNIO_API_KEY do servidor: para remover, apague o secret no Cloudflare.')
+  const lista = await listarClientes(c.env)
+  if (!lista.some(cl => cl.id === id)) throw erro(404, 'Cliente não encontrado.')
+  await salvarClientes(c.env, lista.filter(cl => cl.id !== id))
+  return c.json({ ok: true })
+})
+
+// ---------- Configuração geral ----------
+
 app.put('/config', async (c) => {
   const corpo = await c.req.json().catch(() => ({}))
   const mudancas = {}
 
-  if (corpo.apiKey !== undefined) {
-    const chave = String(corpo.apiKey || '').trim()
-    if (!chave) throw erro(400, 'Cole a chave da API do Zernio.')
-    // Testa a chave antes de guardar: chave errada não chega a ser salva.
-    try {
-      await zernio(chave, '/profiles')
-    } catch (e) {
-      throw erro(400, e.status === 401 ? 'O Zernio recusou essa chave. Confira se copiou inteira.' : e.message, 'chave_invalida')
-    }
-    mudancas.apiKey = chave
-  }
   if (corpo.hubKey !== undefined) {
     const chave = String(corpo.hubKey || '').trim()
     if (!chave) throw erro(400, 'Cole a chave de integração do content-hub.')
@@ -134,18 +211,8 @@ app.put('/config', async (c) => {
     await hub(c.env, chave).videos()
     mudancas.hubKey = chave
   }
-  if (corpo.fuso !== undefined) {
-    if (!fusoValido(corpo.fuso)) throw erro(400, 'Fuso horário desconhecido.')
-    mudancas.fuso = corpo.fuso
-  }
-  if (corpo.perfilId !== undefined) mudancas.perfilId = corpo.perfilId ? String(corpo.perfilId) : null
 
   await salvarConfig(c.env, mudancas)
-  return c.json({ ok: true })
-})
-
-app.delete('/config/chave', async (c) => {
-  await salvarConfig(c.env, { apiKey: null })
   return c.json({ ok: true })
 })
 
@@ -154,14 +221,13 @@ app.delete('/config/hub', async (c) => {
   return c.json({ ok: true })
 })
 
-// Fonte de dados do pedido: o Zernio, com a chave e o perfil configurados.
-// Sem chave, as leituras voltam vazias (as telas abrem) e as gravações são
-// recusadas com o aviso de que falta a chave.
+// Fonte de dados do pedido: o Zernio, com a chave, o perfil e o fuso do
+// cliente do pedido. Sem nenhum cliente, as leituras voltam vazias (as telas
+// abrem) e as gravações são recusadas com o aviso de que falta um cliente.
 async function fonte(c) {
-  const { chave } = await chaveZernio(c.env)
-  if (!chave) return fonteVazia()
-  const config = await lerConfig(c.env)
-  return fonteZernio(chave, { perfilId: config.perfilId || undefined, fuso: config.fuso || FUSO_PADRAO })
+  const cliente = await clienteDoPedido(c)
+  if (!cliente) return fonteVazia()
+  return fonteZernio(cliente.apiKey, { perfilId: cliente.perfilId || undefined, fuso: cliente.fuso || FUSO_PADRAO })
 }
 
 const dataOuNada = (v) => (v && DATA.test(v) ? v : undefined)
